@@ -52,6 +52,8 @@ Usage of misspell:
         'csv', 'sqlite3' or custom Go template for output
   -i string
         ignore the following corrections, comma-separated
+  -ignorefile string
+        File of corrections to ignore, one misspelling per line
   -j int
         Number of workers, 0 = number of CPUs
   -legal
@@ -261,6 +263,10 @@ misspell would change the text to `Guy Finkelstheyn Bras well`.
 You can then determine the rules to ignore by reverting the change and running the with the `-debug` flag.  
 You can then see that the corrections were `htey -> they` and `aswell -> as well`. 
 To ignore these two rules, you add `-i "htey,aswell"` to your command.
+
+For a shared list, run `misspell -ignorefile path/to/ignored-words.txt .`.
+Put one misspelling per line. Blank lines and lines starting with `#` are
+ignored. Entries from the file are added to any supplied with `-i`.
 With debug mode on, you can see it print the corrections, but it will no longer make them.
 
 <a name="output"></a>

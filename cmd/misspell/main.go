@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/csv"
 	"flag"
@@ -63,6 +64,7 @@ func main() {
 		outFlag      = flag.String("o", "stdout", "output file or [stderr|stdout|]")
 		format       = flag.String("f", "", "'csv', 'sqlite3' or custom Golang template for output")
 		ignores      = flag.String("i", "", "ignore the following corrections, comma-separated")
+		ignoreFile   = flag.String("ignorefile", "", "File of corrections to ignore, one misspelling per line")
 		userDictPath = flag.String("dict", "", "User defined corrections file path (.csv). CSV format: typo,fix")
 		locale       = flag.String("locale", "", "Correct spellings using locale preferences for US or UK.  Default is to use a neutral variety of English.  Setting locale to US will correct the British spelling of 'colour' to 'color'")
 		mode         = flag.String("source", "text", "Source mode: text (default), go (comments only)")
@@ -147,8 +149,22 @@ func main() {
 	//
 	// Stuff to ignore
 	//
+	var ignored []string
 	if *ignores != "" {
-		r.RemoveRule(strings.Split(*ignores, ","))
+		ignored = strings.Split(*ignores, ",")
+	}
+
+	if *ignoreFile != "" {
+		words, err := readIgnoreFile(*ignoreFile)
+		if err != nil {
+			log.Fatalf("reading ignore file %q: %v", *ignoreFile, err)
+		}
+
+		ignored = append(ignored, words...)
+	}
+
+	if len(ignored) > 0 {
+		r.RemoveRule(ignored)
 	}
 
 	//
@@ -342,6 +358,32 @@ func worker(writeit bool, r *misspell.Replacer, mode string, files <-chan string
 	}
 
 	results <- count
+}
+
+func readIgnoreFile(path string) ([]string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = file.Close() }()
+
+	var ignored []string
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		word := strings.TrimSpace(scanner.Text())
+		if word != "" && !strings.HasPrefix(word, "#") {
+			ignored = append(ignored, word)
+		}
+	}
+
+	err = scanner.Err()
+	if err != nil {
+		return nil, err
+	}
+
+	return ignored, nil
 }
 
 func readUserDict(userDictPath string) ([]string, error) {

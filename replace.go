@@ -88,56 +88,82 @@ func (r *Replacer) ReplaceGo(input string) (string, []Diff) {
 	var s scanner.Scanner
 	s.Init(strings.NewReader(input))
 	s.Mode = scanner.ScanIdents | scanner.ScanFloats | scanner.ScanChars | scanner.ScanStrings | scanner.ScanRawStrings | scanner.ScanComments
+
+	var (
+		output *strings.Builder
+		diffs  []Diff
+		lines  []string
+
+		filteredLine int
+		filtered     string
+	)
+
 	lastPos := 0
-	output := ""
+	line, lineStart := 1, 0
 
-Loop:
-
-	for {
-		switch s.Scan() {
-		case scanner.Comment:
-			origComment := s.TokenText()
-			newComment := r.engine.Replace(origComment)
-
-			if origComment != newComment {
-				// s.Pos().Offset is the end of the current token
-				// subtract len(origComment) to get the start of the token
-				offset := s.Pos().Offset
-				output = output + input[lastPos:offset-len(origComment)] + newComment
-				lastPos = offset
-			}
-		case scanner.EOF:
-			break Loop
-		}
-	}
-
-	if lastPos == 0 {
-		// no changes, no copies
-		return input, nil
-	}
-
-	if lastPos < len(input) {
-		output += input[lastPos:]
-	}
-
-	diffs := make([]Diff, 0, 8)
-	buf := bytes.NewBuffer(make([]byte, 0, max(len(input), len(output))+100))
-	// faster that making a bytes.Buffer and bufio.ReadString
-	outlines := strings.SplitAfter(output, "\n")
-
-	inlines := strings.SplitAfter(input, "\n")
-	for i := range inlines {
-		if inlines[i] == outlines[i] {
-			buf.WriteString(outlines[i])
+	for tok := s.Scan(); tok != scanner.EOF; tok = s.Scan() {
+		if tok != scanner.Comment {
 			continue
 		}
 
-		r.recheckLine(inlines[i], i+1, buf, func(d Diff) {
-			diffs = append(diffs, d)
-		})
+		comment := s.TokenText()
+
+		candidate := r.engine.Replace(comment)
+		if comment == candidate {
+			continue
+		}
+
+		if output == nil {
+			lines = strings.SplitAfter(input, "\n")
+			output = &strings.Builder{}
+			output.Grow(len(input))
+		}
+
+		output.WriteString(input[lastPos:s.Offset])
+		lastPos = s.Offset + len(comment)
+
+		// Scanner columns count runes, but Diff.Column is a byte offset.
+		for line < s.Line {
+			lineStart += len(lines[line-1])
+			line++
+		}
+
+		column := s.Offset - lineStart
+		commentLine := line
+
+		for part := range strings.Lines(comment) {
+			var preview string
+
+			preview, candidate, _ = strings.Cut(candidate, "\n")
+			if strings.TrimSuffix(part, "\n") == preview {
+				output.WriteString(part)
+			} else {
+				// Path and email filters need the original line boundaries.
+				// Filter once per line, then check only this comment's bytes.
+				if filteredLine != commentLine {
+					filtered = RemoveNotWords(lines[commentLine-1])
+					filteredLine = commentLine
+				}
+
+				r.recheckWords(part, filtered[column:column+len(part)], commentLine, output, func(d Diff) {
+					d.Column += column
+					d.FullLine = lines[d.Line-1]
+					diffs = append(diffs, d)
+				})
+			}
+
+			commentLine++
+			column = 0
+		}
 	}
 
-	return buf.String(), diffs
+	if len(diffs) == 0 {
+		return input, nil
+	}
+
+	output.WriteString(input[lastPos:])
+
+	return output.String(), diffs
 }
 
 // Replace is correcting misspellings in input, returning corrected version along with a list of diffs.
@@ -216,8 +242,11 @@ if new-word in list of replacements
 new word not original, and not in list of replacements some substring got mixed up.  UNdo.
 */
 func (r *Replacer) recheckLine(s string, lineNum int, buf io.Writer, next func(Diff)) {
+	r.recheckWords(s, RemoveNotWords(s), lineNum, buf, next)
+}
+
+func (r *Replacer) recheckWords(s, redacted string, lineNum int, buf io.Writer, next func(Diff)) {
 	first := 0
-	redacted := RemoveNotWords(s)
 
 	idx := wordRegexp.FindAllStringIndex(redacted, -1)
 	for _, ab := range idx {

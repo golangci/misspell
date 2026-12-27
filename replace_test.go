@@ -159,3 +159,102 @@ func TestCheckReplace(t *testing.T) {
 		}
 	})
 }
+
+func TestReplaceGoComments(t *testing.T) {
+	t.Parallel()
+
+	var r Replacer
+	r.AddRuleList([]string{"colour", "color"})
+	r.Compile()
+
+	type position struct{ line, column int }
+
+	tests := []struct {
+		name      string
+		input     string
+		want      string
+		positions []position
+	}{
+		{
+			name:      "identifier and literal before line comment",
+			input:     "var colour = \"colour\" // colour\n",
+			want:      "var colour = \"colour\" // color\n",
+			positions: []position{{1, 25}},
+		},
+		{
+			name:      "code between block comments",
+			input:     "/* colour */ var colour = \"colour\" /* colour */\n",
+			want:      "/* color */ var colour = \"colour\" /* color */\n",
+			positions: []position{{1, 3}, {1, 38}},
+		},
+		{
+			name:      "multiline comment after Unicode code",
+			input:     "package p\nconst 标识 = \"colour\" /* colour\nunchanged\ncolour */; const colour = 1\n",
+			want:      "package p\nconst 标识 = \"colour\" /* color\nunchanged\ncolor */; const colour = 1\n",
+			positions: []position{{2, 27}, {4, 0}},
+		},
+		{
+			name:      "raw string and CRLF",
+			input:     "var label = `// colour` // colour\r\n",
+			want:      "var label = `// colour` // color\r\n",
+			positions: []position{{1, 27}},
+		},
+		{
+			name:      "filtered word in comment",
+			input:     "/* unchanged */ var colour = 1 // colourful",
+			want:      "/* unchanged */ var colour = 1 // colourful",
+			positions: nil,
+		},
+		{
+			name:      "email at end of line comment",
+			input:     "// colour@example.org\n",
+			want:      "// colour@example.org\n",
+			positions: nil,
+		},
+		{
+			name:      "path at end of line comment",
+			input:     "// Open /tmp/colour\n",
+			want:      "// Open /tmp/colour\n",
+			positions: nil,
+		},
+		{
+			name:      "block comment adjacent to code",
+			input:     "var x=0/*colour is blue*/\n",
+			want:      "var x=0/*color is blue*/\n",
+			positions: []position{{1, 9}},
+		},
+		{
+			name:      "no comment",
+			input:     "var colour = \"colour\"",
+			want:      "var colour = \"colour\"",
+			positions: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, changes := r.ReplaceGo(tt.input)
+			if got != tt.want {
+				t.Errorf("ReplaceGo() = %q, want %q", got, tt.want)
+			}
+
+			if len(changes) != len(tt.positions) {
+				t.Fatalf("got %d changes, want %d", len(changes), len(tt.positions))
+			}
+
+			lines := strings.SplitAfter(tt.input, "\n")
+			for i, pos := range tt.positions {
+				want := Diff{
+					Filename: "", FullLine: lines[pos.line-1],
+					Line: pos.line, Column: pos.column,
+					Original: "colour", Corrected: "color",
+				}
+				if changes[i] != want {
+					t.Errorf("change %d = %+v, want %+v", i, changes[i], want)
+				}
+			}
+		})
+	}
+}
